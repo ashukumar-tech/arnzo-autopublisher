@@ -104,6 +104,46 @@ async function handle(request,env) {
     const data=await res.json(); if(!res.ok) return json({error:data.error?.message||"YouTube channel lookup failed"},res.status);
     return json({account:sub,items:(data.items||[]).map(x=>({id:x.id,title:x.snippet?.title,thumbnail:x.snippet?.thumbnails?.default?.url,uploadsPlaylistId:x.contentDetails?.relatedPlaylists?.uploads}))});
   }
+
+  if(url.pathname==="/api/drive/folders" && request.method==="GET") {
+    const session=await ownerSession(request,env); if(!session) return json({error:"Connect Google first."},401);
+    const sub=url.searchParams.get("account")||"", accounts=JSON.parse(await env.AUTH_KV.get("owner:google_accounts")||"[]");
+    if(!accounts.some(x=>x.sub===sub)) return json({error:"Google account not connected."},400);
+    const encrypted=await env.AUTH_KV.get("google_token:"+sub); if(!encrypted) return json({error:"Google token missing."},401);
+    const token=await decrypt(encrypted,env.TOKEN_ENCRYPTION_KEY), bearer=await accessToken(env,token,sub);
+    const params=new URLSearchParams({q:"mimeType = 'application/vnd.google-apps.folder' and trashed = false",pageSize:"100",orderBy:"name",fields:"files(id,name,mimeType),nextPageToken"});
+    const res=await fetch("https://www.googleapis.com/drive/v3/files?"+params.toString(),{headers:{authorization:"Bearer "+bearer}});
+    const data=await res.json(); if(!res.ok) return json({error:data.error?.message||"Drive folder lookup failed"},res.status);
+    return json({items:data.files||[],nextPageToken:data.nextPageToken||null});
+  }
+  if(url.pathname==="/api/drive/files" && request.method==="GET") {
+    const session=await ownerSession(request,env); if(!session) return json({error:"Connect Google first."},401);
+    const sub=url.searchParams.get("account")||"", folder=url.searchParams.get("folder")||"";
+    const accounts=JSON.parse(await env.AUTH_KV.get("owner:google_accounts")||"[]");
+    if(!accounts.some(x=>x.sub===sub)||!folder) return json({error:"Connected account and folder are required."},400);
+    const encrypted=await env.AUTH_KV.get("google_token:"+sub); if(!encrypted) return json({error:"Google token missing."},401);
+    const token=await decrypt(encrypted,env.TOKEN_ENCRYPTION_KEY), bearer=await accessToken(env,token,sub);
+    const params=new URLSearchParams({q:"'"+folder.replace(/'/g,"\\\\'")+"' in parents and trashed = false",pageSize:"100",orderBy:"name",fields:"files(id,name,mimeType,size,videoMediaMetadata,webViewLink),nextPageToken"});
+    const res=await fetch("https://www.googleapis.com/drive/v3/files?"+params.toString(),{headers:{authorization:"Bearer "+bearer}});
+    const data=await res.json(); if(!res.ok) return json({error:data.error?.message||"Drive file lookup failed"},res.status);
+    return json({items:(data.files||[]).filter(x=>x.mimeType?.startsWith("video/")),nextPageToken:data.nextPageToken||null});
+  }
+  if(url.pathname==="/api/channel/config" && request.method==="POST") {
+    const session=await ownerSession(request,env); if(!session) return json({error:"Unauthorized."},401);
+    const body=await request.json().catch(()=>({}));
+    if(!body.account||!body.channel||!body.folderId) return json({error:"account, channel and folderId are required."},400);
+    const accounts=JSON.parse(await env.AUTH_KV.get("owner:google_accounts")||"[]");
+    if(!accounts.some(x=>x.sub===body.account)) return json({error:"Google account not connected."},400);
+    const config={account:body.account,channel:body.channel,folderId:body.folderId,folderName:body.folderName||"",updated_at:Date.now()};
+    await env.AUTH_KV.put("channel_config:"+body.channel,JSON.stringify(config));
+    return json({ok:true,config});
+  }
+  if(url.pathname==="/api/channel/config" && request.method==="GET") {
+    const session=await ownerSession(request,env); if(!session) return json({error:"Unauthorized."},401);
+    const channel=url.searchParams.get("channel"); if(!channel) return json({error:"channel is required."},400);
+    return json({config:JSON.parse(await env.AUTH_KV.get("channel_config:"+channel)||"null")});
+  }
+
   if(url.pathname.startsWith("/api/")) return json({error:"This API route is not implemented yet."},501);
   return Response.redirect(new URL("/",url),302);
 }
