@@ -37,6 +37,47 @@ async function accessToken(env,token,sub) {
   await env.AUTH_KV.put("google_token:"+sub,await encrypt(token,env.TOKEN_ENCRYPTION_KEY));
   return token.access_token;
 }
+
+async function publishDriveVideo(env,item) {
+  const encrypted=await env.AUTH_KV.get("google_token:"+item.account);
+  if(!encrypted) throw new Error("Google account token missing");
+  const token=await decrypt(encrypted,env.TOKEN_ENCRYPTION_KEY), bearer=await accessToken(env,token,item.account);
+  const mediaRes=await fetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(item.fileId)+"?alt=media",{headers:{authorization:"Bearer "+bearer}});
+  if(!mediaRes.ok) throw new Error("Drive download failed: "+mediaRes.status);
+  const contentType=mediaRes.headers.get("content-type")||"video/mp4";
+  const bytes=await mediaRes.arrayBuffer();
+  const metadata={snippet:{title:item.title,description:item.description||"",categoryId:"22"},status:{privacyStatus:"public",selfDeclaredMadeForKids:false}};
+  const init=await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",{method:"POST",headers:{authorization:"Bearer "+bearer,"content-type":"application/json; charset=UTF-8","x-upload-content-type":contentType,"x-upload-content-length":String(bytes.byteLength)},body:JSON.stringify(metadata)});
+  if(!init.ok) throw new Error("YouTube upload initialization failed: "+init.status+" "+(await init.text()).slice(0,400));
+  const uploadUrl=init.headers.get("location"); if(!uploadUrl) throw new Error("YouTube did not return resumable upload URL");
+  const done=await fetch(uploadUrl,{method:"PUT",headers:{"content-type":contentType},body:bytes});
+  const result=await done.json().catch(()=>({}));
+  if(!done.ok) throw new Error("YouTube video upload failed: "+done.status+" "+(result.error?.message||""));
+  return {videoId:result.id,url:"https://www.youtube.com/watch?v="+result.id};
+}
+async function processDueQueues(env) {
+  const listed=await env.AUTH_KV.list({prefix:"queue:"});
+  for(const key of listed.keys) {
+    const channel=key.name.slice(6), items=JSON.parse(await env.AUTH_KV.get(key.name)||"[]");
+    let changed=false;
+    for(const item of items) {
+      if(item.status!=="queued"||Date.parse(item.publishAt)>Date.now()) continue;
+      item.status="publishing"; item.attempts=(item.attempts||0)+1; item.updatedAt=Date.now(); changed=true;
+      await env.AUTH_KV.put(key.name,JSON.stringify(items));
+      try {
+        const result=await publishDriveVideo(env,item);
+        item.status="published"; item.videoId=result.videoId; item.youtubeUrl=result.url; item.publishedAt=Date.now(); item.error=null;
+      } catch(e) {
+        item.status=item.attempts>=3?"failed":"queued"; item.error=String(e.message||e).slice(0,500);
+        if(item.status==="queued") item.publishAt=new Date(Date.now()+Math.min(item.attempts*15,60)*60000).toISOString();
+      }
+      item.updatedAt=Date.now(); changed=true;
+      await env.AUTH_KV.put(key.name,JSON.stringify(items));
+    }
+    if(changed) await env.AUTH_KV.put(key.name,JSON.stringify(items));
+  }
+}
+
 async function handle(request,env) {
   const url=new URL(request.url);
   const baseHeaders={"cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"strict-origin-when-cross-origin","x-frame-options":"DENY"};
@@ -189,4 +230,4 @@ async function handle(request,env) {
   if(url.pathname.startsWith("/api/")) return json({error:"This API route is not implemented yet."},501);
   return Response.redirect(new URL("/",url),302);
 }
-export default {async fetch(request,env){try{return await handle(request,env)}catch(e){return json({error:"Request failed safely.",detail:String(e.message||e)},500)}}};
+export default {async fetch(request,env){try{return await handle(request,env)}catch(e){return json({error:"Request failed safely.",detail:String(e.message||e)},500)}},async scheduled(event,env,ctx){ctx.waitUntil(processDueQueues(env));}};
