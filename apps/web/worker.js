@@ -3,7 +3,7 @@ const HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 const json = (data, status=200, headers={}) => new Response(JSON.stringify(data), {status, headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers}});
 const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 const random = (n=32) => { const b=new Uint8Array(n); crypto.getRandomValues(b); return b64url(b); };
-const decodeKey = (s) => Uint8Array.from(atob(s), c=>c.charCodeAt(0));
+const decodeKey = (s) => { const b=s.replace(/-/g,"+").replace(/_/g,"/"); return Uint8Array.from(atob(b+"=".repeat((4-b.length%4)%4)), c=>c.charCodeAt(0)); };
 async function encrypt(value, keyText) {
   const key=await crypto.subtle.importKey("raw",decodeKey(keyText),{name:"AES-GCM"},false,["encrypt"]);
   const iv=crypto.getRandomValues(new Uint8Array(12));
