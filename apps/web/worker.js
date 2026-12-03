@@ -50,7 +50,7 @@ async function handle(request,env) {
     return Response.redirect("https://accounts.google.com/o/oauth2/v2/auth?"+q.toString(),302);
   }
   if(url.pathname==="/api/google/callback" && request.method==="GET") {
-    if(!env.GOOGLE_CLIENT_ID||!env.GOOGLE_CLIENT_SECRET||!env.GOOGLE_REDIRECT_URI||!env.TOKEN_ENCRYPTION_KEY||!env.SESSION_SIGNING_SECRET||!env.OWNER_GOOGLE_EMAIL||!env.AUTH_KV) return json({error:"Server OAuth configuration is incomplete."},503);
+    if(!env.GOOGLE_CLIENT_ID||!env.GOOGLE_CLIENT_SECRET||!env.GOOGLE_REDIRECT_URI||!env.TOKEN_ENCRYPTION_KEY||!env.OWNER_GOOGLE_EMAIL||!env.AUTH_KV) return json({error:"Server OAuth configuration is incomplete."},503);
     const state=url.searchParams.get("state")||"", code=url.searchParams.get("code")||"";
     if(!state||!code||!await env.AUTH_KV.get("oauth_state:"+state)) return json({error:"Invalid or expired OAuth state."},400);
     await env.AUTH_KV.delete("oauth_state:"+state);
