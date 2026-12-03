@@ -198,8 +198,8 @@ async function handle(request,env) {
     const config=JSON.parse(await env.AUTH_KV.get("channel_config:"+body.channel)||"null");
     if(!config||config.account!==body.account) return json({error:"Configure this channel's Drive folder first."},400);
     const items=JSON.parse(await env.AUTH_KV.get("queue:"+body.channel)||"[]");
-    const item={id:random(12),account:body.account,channel:body.channel,fileId:body.fileId,title:String(body.title).slice(0,100),description:String(body.description||"").slice(0,5000),publishAt:new Date(body.publishAt).toISOString(),status:"queued",createdAt:Date.now()};
-    if(!Number.isFinite(Date.parse(item.publishAt))) return json({error:"Invalid publishAt date."},400);
+    const publishTime=Date.parse(body.publishAt); if(!Number.isFinite(publishTime)) return json({error:"Invalid publishAt date."},400);
+    const item={id:random(12),account:body.account,channel:body.channel,fileId:body.fileId,title:String(body.title).slice(0,100),description:String(body.description||"").slice(0,5000),publishAt:new Date(publishTime).toISOString(),status:"queued",createdAt:Date.now()};
     if(items.some(x=>x.fileId===item.fileId&&x.status!=="failed")) return json({error:"This Drive video is already queued for this channel."},409);
     items.push(item); await env.AUTH_KV.put("queue:"+body.channel,JSON.stringify(items));
     return json({ok:true,item});
