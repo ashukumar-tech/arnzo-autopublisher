@@ -144,6 +144,48 @@ async function handle(request,env) {
     return json({config:JSON.parse(await env.AUTH_KV.get("channel_config:"+channel)||"null")});
   }
 
+
+  if(url.pathname==="/api/queue" && request.method==="GET") {
+    const session=await ownerSession(request,env); if(!session) return json({error:"Unauthorized."},401);
+    const channel=url.searchParams.get("channel"); if(!channel) return json({error:"channel is required."},400);
+    return json({items:JSON.parse(await env.AUTH_KV.get("queue:"+channel)||"[]")});
+  }
+  if(url.pathname==="/api/queue" && request.method==="POST") {
+    const session=await ownerSession(request,env); if(!session) return json({error:"Unauthorized."},401);
+    const body=await request.json().catch(()=>({}));
+    if(!body.account||!body.channel||!body.fileId||!body.title||!body.publishAt) return json({error:"account, channel, fileId, title and publishAt are required."},400);
+    const config=JSON.parse(await env.AUTH_KV.get("channel_config:"+body.channel)||"null");
+    if(!config||config.account!==body.account) return json({error:"Configure this channel's Drive folder first."},400);
+    const items=JSON.parse(await env.AUTH_KV.get("queue:"+body.channel)||"[]");
+    const item={id:random(12),account:body.account,channel:body.channel,fileId:body.fileId,title:String(body.title).slice(0,100),description:String(body.description||"").slice(0,5000),publishAt:new Date(body.publishAt).toISOString(),status:"queued",createdAt:Date.now()};
+    if(!Number.isFinite(Date.parse(item.publishAt))) return json({error:"Invalid publishAt date."},400);
+    if(items.some(x=>x.fileId===item.fileId&&x.status!=="failed")) return json({error:"This Drive video is already queued for this channel."},409);
+    items.push(item); await env.AUTH_KV.put("queue:"+body.channel,JSON.stringify(items));
+    return json({ok:true,item});
+  }
+  if(url.pathname==="/api/queue" && request.method==="DELETE") {
+    const session=await ownerSession(request,env); if(!session) return json({error:"Unauthorized."},401);
+    const channel=url.searchParams.get("channel"), id=url.searchParams.get("id"); if(!channel||!id) return json({error:"channel and id are required."},400);
+    const items=JSON.parse(await env.AUTH_KV.get("queue:"+channel)||"[]");
+    const next=items.filter(x=>x.id!==id||x.status==="publishing"||x.status==="published");
+    await env.AUTH_KV.put("queue:"+channel,JSON.stringify(next)); return json({ok:true});
+  }
+  if(url.pathname==="/api/schedule" && request.method==="GET") {
+    const session=await ownerSession(request,env); if(!session) return json({error:"Unauthorized."},401);
+    const channel=url.searchParams.get("channel"); if(!channel) return json({error:"channel is required."},400);
+    return json({schedule:JSON.parse(await env.AUTH_KV.get("schedule:"+channel)||"null")});
+  }
+  if(url.pathname==="/api/schedule" && request.method==="POST") {
+    const session=await ownerSession(request,env); if(!session) return json({error:"Unauthorized."},401);
+    const body=await request.json().catch(()=>({}));
+    if(!body.channel||!body.account||!Array.isArray(body.times)||!body.timezone) return json({error:"channel, account, times[] and timezone are required."},400);
+    const config=JSON.parse(await env.AUTH_KV.get("channel_config:"+body.channel)||"null");
+    if(!config||config.account!==body.account) return json({error:"Configure this channel first."},400);
+    const times=body.times.map(String); if(times.some(x=>!/^([01]\d|2[0-3]):[0-5]\d$/.test(x))) return json({error:"Times must use HH:MM."},400);
+    const schedule={account:body.account,channel:body.channel,times,timezone:String(body.timezone),enabled:body.enabled!==false,updatedAt:Date.now()};
+    await env.AUTH_KV.put("schedule:"+body.channel,JSON.stringify(schedule)); return json({ok:true,schedule});
+  }
+
   if(url.pathname.startsWith("/api/")) return json({error:"This API route is not implemented yet."},501);
   return Response.redirect(new URL("/",url),302);
 }
