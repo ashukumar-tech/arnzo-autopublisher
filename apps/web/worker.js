@@ -51,7 +51,7 @@ async function handle(request,env) {
     return Response.redirect("https://accounts.google.com/o/oauth2/v2/auth?"+q.toString(),302);
   }
   if(url.pathname==="/api/google/callback" && request.method==="GET") {
-    if(!env.GOOGLE_CLIENT_ID||!env.GOOGLE_CLIENT_SECRET||!env.GOOGLE_REDIRECT_URI||!env.TOKEN_ENCRYPTION_KEY||!env.OWNER_GOOGLE_EMAILS||!env.AUTH_KV) return json({error:"Set Google OAuth credentials and OWNER_GOOGLE_EMAILS allowlist in Worker secrets."},503);
+    if(!env.GOOGLE_CLIENT_ID||!env.GOOGLE_CLIENT_SECRET||!env.GOOGLE_REDIRECT_URI||!env.TOKEN_ENCRYPTION_KEY||!env.AUTH_KV) return json({error:"Google OAuth configuration is incomplete."},503);
     const state=url.searchParams.get("state")||"", code=url.searchParams.get("code")||"";
     if(!state||!code||!await env.AUTH_KV.get("oauth_state:"+state)) return json({error:"Invalid or expired OAuth state."},400);
     await env.AUTH_KV.delete("oauth_state:"+state);
@@ -60,8 +60,7 @@ async function handle(request,env) {
     const td=await tr.json(); if(!tr.ok) return json({error:td.error_description||td.error||"OAuth token exchange failed"},400);
     const ur=await fetch("https://openidconnect.googleapis.com/v1/userinfo",{headers:{authorization:"Bearer "+td.access_token}});
     const user=await ur.json(); if(!ur.ok) return json({error:"Google identity verification failed."},400);
-    const allowed=env.OWNER_GOOGLE_EMAILS.split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
-    if(!allowed.includes(String(user.email||"").toLowerCase())||!user.email_verified) return json({error:"This Google account is not in OWNER_GOOGLE_EMAILS or is not verified."},403);
+    if(!user.email||!user.email_verified||!user.sub) return json({error:"Google did not return a verified account identity."},400);
     const tokenKey="google_token:"+user.sub, previous=await env.AUTH_KV.get(tokenKey); let refresh=td.refresh_token;
     if(!refresh&&previous){try{refresh=(await decrypt(previous,env.TOKEN_ENCRYPTION_KEY)).refresh_token}catch{}}
     if(!refresh) return json({error:"Google did not return a refresh token. Revoke this app in Google Account permissions and reconnect."},400);
